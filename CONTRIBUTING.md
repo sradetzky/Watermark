@@ -1,10 +1,11 @@
 # Contributing
 
-Watermark is a native Windows C++20 application licensed under MIT. See
+Watermark is a Windows and Linux C++20 application licensed under MIT. See
 [README.md](README.md) for setup and [PLAN.md](PLAN.md) for the intended behavior
 and open work. [AGENTS.md](AGENTS.md) maps the code and records compatibility rules.
 
-Build and test before submitting a change:
+Build and test before submitting a change. On Linux, follow the CMake and CTest
+commands in the README. On Windows, run:
 
 ```powershell
 .\tools\build.ps1

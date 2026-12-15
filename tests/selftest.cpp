@@ -1,7 +1,7 @@
 #include "core/watermark.h"
 #include "core/internal.h"
 
-#include <Windows.h>
+#include <chrono>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -129,7 +129,7 @@ class TestFiles {
 public:
     TestFiles() {
         root = std::filesystem::absolute(std::filesystem::current_path()) /
-            ("selftest-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
+            ("selftest-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         if (!std::filesystem::create_directory(root)) { throw std::runtime_error("Cannot create test directory."); }
     }
     ~TestFiles() {
@@ -151,7 +151,7 @@ void primitives(const TestFiles& files) {
     const std::array<std::uint8_t, 32> expected_digest = {
         0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,0x41,0x41,0x40,0xde,0x5d,0xae,0x22,0x23,
         0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad};
-    require(wm::detail::sha256(abc) == expected_digest, "BCrypt SHA-256 known vector");
+    require(wm::detail::sha256(abc) == expected_digest, "SHA-256 known vector");
     const wm::Payload payload{0x123456789ABCDEF0ULL};
     const auto bits = payload.bits();
     const auto decoded = wm::detail::decode_payload(bits);
@@ -165,7 +165,7 @@ void primitives(const TestFiles& files) {
     require(rejects_all, "CRC/magic reject every single-bit corruption");
     auto rgba = scene(128, 7);
     rgba.at(4, 5).a = 17;
-    const auto path = files.root / L"roundtrip-\u00e4-\u6c34.png";
+    const auto path = files.root / u8"roundtrip-\u00e4-\u6c34.png";
     wm::save_image(rgba, path);
     const auto png = wm::load_image(path);
     bool same = rgba.width == png.width && rgba.height == png.height;
@@ -173,7 +173,7 @@ void primitives(const TestFiles& files) {
         const auto a = rgba.pixels[i], b = png.pixels[i];
         same = same && a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
     }
-    require(same, "WIC PNG lossless RGBA and Unicode path");
+    require(same, "PNG lossless RGBA and Unicode path");
     require_throw([] { wm::Image invalid(0, 128); }, "Reject invalid dimensions");
     require_throw([&] { rgba.at(128, 0); }, "Reject pixel coordinates crossing a row boundary");
     require_throw([&] { rgba.at(-1, 1); }, "Reject negative pixel coordinates");
@@ -195,6 +195,16 @@ void visible_watermark(const TestFiles& files) {
     const auto same = [](const wm::Pixel& a, const wm::Pixel& b) {
         return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
     };
+    wm::Image colors(4, 1);
+    colors.pixels = {{255, 0, 0, 255}, {0, 255, 0, 0}, {0, 0, 255, 255}, {0, 0, 255, 255}};
+    wm::Image clear(8, 8);
+    for (auto& pixel : clear.pixels) { pixel.a = 0; }
+    const auto art = wm::apply_visible_watermark(clear, colors, {wm::Position::top_left, 50, 50, wm::VisibleInk::artwork, 0});
+    require(same(art.at(0, 0), {255, 0, 0, 128}) && art.at(1, 0).a == 0 && same(art.at(2, 0), {0, 0, 255, 128}),
+            "Artwork preserves both colors, opacity and transparent lettering");
+    const auto small = wm::apply_visible_watermark(clear, colors, {wm::Position::top_left, 25, 100, wm::VisibleInk::artwork, 0});
+    require(same(small.at(0, 0), {255, 0, 0, 128}) && same(small.at(1, 0), {0, 0, 255, 255}),
+            "Reduced artwork ignores RGB of transparent pixels");
     const std::array<wm::Position, 7> positions = {wm::Position::bottom_right, wm::Position::bottom_left,
         wm::Position::top_right, wm::Position::top_left, wm::Position::center, wm::Position::top_center, wm::Position::bottom_center};
     const std::array<std::pair<int, int>, 7> origins = {std::pair{157, 117}, {3, 117}, {157, 3}, {3, 3}, {80, 60}, {80, 3}, {80, 117}};

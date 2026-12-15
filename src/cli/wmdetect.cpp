@@ -1,5 +1,9 @@
 #include "cli/common.h"
 
+#ifdef _WIN32
 int wmain(int argc, wchar_t** argv) {
-    return watermark::cli::run_detect(argc, argv);
+#else
+int main(int argc, char** argv) {
+#endif
+    return watermark::cli::run(argc, argv, false);
 }

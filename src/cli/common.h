@@ -1,6 +1,10 @@
 #pragma once
 
 namespace watermark::cli {
-int run_embed(int argc, wchar_t** argv);
-int run_detect(int argc, wchar_t** argv);
+#ifdef _WIN32
+using Argument = wchar_t;
+#else
+using Argument = char;
+#endif
+int run(int argc, Argument** argv, bool embedding);
 }

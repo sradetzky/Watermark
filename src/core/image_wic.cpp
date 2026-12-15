@@ -1,6 +1,6 @@
 #include "core/watermark.h"
 
-#include <Windows.h>
+#include <windows.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <stdexcept>

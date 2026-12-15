@@ -1,6 +1,6 @@
 #include "app/jobs.h"
 #include "gui/controls.h"
-#include <Windows.h>
+#include <windows.h>
 #include <commctrl.h>
 #include <cmath>
 #include <fstream>
@@ -125,6 +125,10 @@ public:
             for (int x = 8; x < 56; ++x) { silhouette.at(x, y).a = 255; }
         }
         wm::save_image(silhouette, path / "silhouette.png");
+        for (int y = 8; y < 88; ++y) {
+            for (int x = 8; x < 32; ++x) { silhouette.at(x, y) = {255, 0, 0, 255}; }
+        }
+        wm::save_image(silhouette, path / "colors.png");
     }
     ~Fixtures() { std::error_code error; fs::remove_all(path, error); }
     fs::path path;
@@ -152,6 +156,14 @@ int main(int argc, char** argv) {
                 "GUI defaults to black at 50 percent opacity");
         gui.selection(ids::visible_position, 1); gui.set(ids::visible_size, L"20"); gui.set(ids::visible_opacity, L"50");
         gui.selection(ids::key_kind, 2);
+        gui.set(ids::identity, (root / "colors.png").wstring());
+        gui.set(ids::output, (root / "artwork").wstring());
+        gui.selection(ids::visible_ink, 2); gui.click(ids::run); gui.done();
+        const auto artwork = wm::load_image(root / "artwork" / "host.png.png");
+        require(artwork.at(25, 460).r > artwork.at(25, 460).g + 100 &&
+                artwork.at(55, 460).r < 110, "GUI preserves two artwork colors");
+        gui.set(ids::identity, (root / "silhouette.png").wstring());
+        gui.selection(ids::visible_ink, 0);
         gui.set(ids::output, (root / "source-key").wstring());
         if (capture) { gui.screenshot(fs::absolute("wmgui-embed.png")); }
         gui.click(ids::run); gui.done();

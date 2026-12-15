@@ -10,6 +10,13 @@ namespace watermark::cli {
 namespace {
 namespace fs = std::filesystem;
 using app::utf8;
+#ifdef _WIN32
+std::wstring argument(const wchar_t* value) { return value; }
+fs::path native_path(const std::wstring& value) { return value; }
+#else
+std::wstring argument(const char* value) { return app::wide(value); }
+fs::path native_path(const std::wstring& value) { return utf8(value); }
+#endif
 struct Options {
     std::map<std::wstring, std::wstring> values;
     bool recursive = false;
@@ -24,10 +31,10 @@ struct Options {
     fs::path required(const std::wstring& name) const {
         const auto value = get(name);
         if (value.empty()) { throw std::invalid_argument("Required option: " + utf8(name)); }
-        return fs::path(value);
+        return native_path(value);
     }
 };
-Options parse(int argc, wchar_t** argv, bool embedding) {
+Options parse(int argc, Argument** argv, bool embedding) {
     const std::set<std::wstring> common = {L"--watermark", L"--source", L"--key-file", L"--passphrase", L"--in"};
     const std::set<std::wstring> embed_values = {L"--out", L"--format", L"--quality", L"--strength",
         L"--visible-image", L"--visible-position", L"--visible-size", L"--visible-opacity", L"--visible-color", L"--visible-padding"};
@@ -35,17 +42,18 @@ Options parse(int argc, wchar_t** argv, bool embedding) {
     Options options;
     std::set<std::wstring> seen;
     for (int i = 1; i < argc; ++i) {
-        const std::wstring name = argv[i];
+        const auto name = argument(argv[i]);
         if (!seen.insert(name).second) { throw std::invalid_argument("Duplicate option: " + utf8(name)); }
         if (name == L"--help" || name == L"-h") { options.help = true; }
         else if (name == L"--recursive") { options.recursive = true; }
         else if (name == L"--force" && embedding) { options.force = true; }
         else if (name == L"--visible" && embedding) { options.visible = true; }
         else if (common.count(name) || (embedding ? embed_values : detect_values).count(name)) {
-            if (++i >= argc || std::wstring(argv[i]).empty() || std::wstring(argv[i]).rfind(L"--", 0) == 0) {
+            const auto value = ++i < argc ? argument(argv[i]) : std::wstring{};
+            if (value.empty() || value.rfind(L"--", 0) == 0) {
                 throw std::invalid_argument("Missing value for " + utf8(name));
             }
-            options.values[name] = argv[i];
+            options.values[name] = value;
         } else { throw std::invalid_argument("Unknown option: " + utf8(name)); }
     }
     return options;
@@ -75,7 +83,7 @@ void help(bool embedding) {
                      "  --visible-position bottom-right|bottom-left|top-right|top-left|center|top-center|bottom-center\n"
                      "  --visible-size 1..50     Percent of short side (longest stamp edge; default 15)\n"
                      "  --visible-opacity 1..100 Percent opacity (default 50)\n"
-                     "  --visible-color black|white (default black)\n"
+                     "  --visible-color black|white|artwork (preserve PNG colors; default black)\n"
                      "  --visible-padding PX     Nonnegative inset on all sides, capped to fit (default 2% of short side)\n"
                      "  --force                 Rewrite an existing mark; replace existing output\n";
     } else {
@@ -94,7 +102,7 @@ void help(bool embedding) {
 }
 }
 
-int run(int argc, wchar_t** argv, bool embedding) {
+int run(int argc, Argument** argv, bool embedding) {
     try {
         const auto options = parse(argc, argv, embedding);
         if (options.help) { help(embedding); return 0; }
@@ -103,11 +111,11 @@ int run(int argc, wchar_t** argv, bool embedding) {
         job.parameters = parameters(options);
         job.key_from_source = !options.contains(L"--key-file") && !options.contains(L"--passphrase");
         job.input = options.required(L"--in");
-        job.key_file = options.get(L"--key-file");
+        job.key_file = native_path(options.get(L"--key-file"));
         if (options.contains(L"--watermark") && options.contains(L"--source")) {
             throw std::invalid_argument("Supply only one of --watermark and its --source alias.");
         }
-        job.source = options.get(options.contains(L"--source") ? L"--source" : L"--watermark");
+        job.source = native_path(options.get(options.contains(L"--source") ? L"--source" : L"--watermark"));
         job.recursive = options.recursive;
         job.force = options.force;
         if (embedding) {
@@ -121,7 +129,7 @@ int run(int argc, wchar_t** argv, bool embedding) {
                 throw std::invalid_argument("JPEG quality must be 1..100.");
             }
             job.jpeg_quality = std::stoi(quality);
-            job.visible_image = options.get(L"--visible-image");
+            job.visible_image = native_path(options.get(L"--visible-image"));
             if (options.visible) {
                 if (!job.visible_image.empty()) { throw std::invalid_argument("Supply only one of --visible and --visible-image."); }
                 job.visible_image = job.source;
@@ -139,8 +147,9 @@ int run(int argc, wchar_t** argv, bool embedding) {
             if (position == positions.end()) { throw std::invalid_argument("Invalid visible watermark position."); }
             job.visible.position = position->second;
             const auto color = options.get(L"--visible-color", L"black");
-            if (color != L"black" && color != L"white") { throw std::invalid_argument("Visible color must be black or white."); }
-            job.visible.ink = color == L"black" ? VisibleInk::black : VisibleInk::white;
+            if (color == L"artwork") { job.visible.ink = VisibleInk::artwork; }
+            else if (color == L"white") { job.visible.ink = VisibleInk::white; }
+            else if (color != L"black") { throw std::invalid_argument("Visible color must be black, white or artwork."); }
             const auto percent = [&](const std::wstring& name, const std::wstring& fallback) {
                 const auto value = options.get(name, fallback);
                 if (value.empty() || value.size() > 3 || value.find_first_not_of(L"0123456789") != std::wstring::npos) {
@@ -162,8 +171,8 @@ int run(int argc, wchar_t** argv, bool embedding) {
             if ((!job.source.empty()) == options.contains(L"--mark")) {
                 throw std::invalid_argument("Supply exactly one of --watermark and --mark.");
             }
-            job.mark = options.get(L"--mark");
-            job.report = options.get(L"--report");
+            job.mark = native_path(options.get(L"--mark"));
+            job.report = native_path(options.get(L"--report"));
         }
         const auto summary = app::run_job(job, [](const app::Event& event) {
             if (event.message.rfind("Processing ", 0) == 0) { return; }
@@ -179,6 +188,5 @@ int run(int argc, wchar_t** argv, bool embedding) {
         std::cerr << "Error: " << error.what() << '\n'; return 1;
     }
 }
-int run_embed(int argc, wchar_t** argv) { return run(argc, argv, true); }
-int run_detect(int argc, wchar_t** argv) { return run(argc, argv, false); }
+
 } // namespace watermark::cli

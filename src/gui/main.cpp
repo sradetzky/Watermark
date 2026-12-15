@@ -2,7 +2,7 @@
 #include "gui/dialogs.h"
 #include "app/jobs.h"
 
-#include <Windows.h>
+#include <windows.h>
 #include <commctrl.h>
 #include <objbase.h>
 #include <algorithm>
@@ -65,7 +65,7 @@ public:
         combo(visible_position, {L"Bottom right", L"Bottom left", L"Top right", L"Top left", L"Center", L"Top center", L"Bottom center"});
         label(visible_size, L"Size %"); edit(visible_size, ES_NUMBER); SetWindowTextW(control(visible_size), L"15");
         label(visible_opacity, L"Opacity %"); edit(visible_opacity, ES_NUMBER); SetWindowTextW(control(visible_opacity), L"50");
-        label(visible_ink, L"Color"); combo(visible_ink, {L"Black", L"White"});
+        label(visible_ink, L"Color"); combo(visible_ink, {L"Black", L"White", L"Artwork"});
         label(visible_padding, L"Padding px"); edit(visible_padding, ES_NUMBER);
         SendMessageW(control(visible_padding), EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Auto (2%)"));
         button(run, L"Embed", BS_DEFPUSHBUTTON); button(cancel, L"Cancel"); button(export_csv, L"Export CSV...");
@@ -334,7 +334,7 @@ private:
                 return std::stoi(value);
             };
             job.visible.size_percent = percent(visible_size); job.visible.opacity_percent = percent(visible_opacity);
-            job.visible.ink = selection(visible_ink) == 0 ? VisibleInk::black : VisibleInk::white;
+            job.visible.ink = static_cast<VisibleInk>(selection(visible_ink));
             const auto padding = text(control(visible_padding));
             if (!padding.empty()) {
                 if (padding.size() > 10 || padding.find_first_not_of(L"0123456789") != std::wstring::npos ||

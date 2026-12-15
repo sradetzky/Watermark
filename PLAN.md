@@ -1,6 +1,15 @@
 # Plan
 
-Planning record for the Watermark tools. The product is two C++ programs on Windows, plus one shared library and one simple window.
+Planning record for the Watermark tools. The product is two C++ command-line programs, shared libraries and a window on Windows and Linux.
+
+## v0.4.0 — Linux and artwork colors
+
+Windows retains Win32, WIC and BCrypt and can also be cross-compiled with
+MinGW-w64. Linux uses Qt 6 for its window, codecs and SHA-256. Both frontends
+call the same jobs and watermark code. See `README.md` for current build commands.
+The optional Artwork ink preserves a transparent PNG's colors, including a
+two-color logo, using alpha-weighted resampling before keyed embedding. Black
+and white remain alpha-only. No payload, source hash or manifest format changes.
 
 ## Implementation checkpoint — 2026-10-05
 

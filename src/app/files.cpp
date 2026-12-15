@@ -1,7 +1,15 @@
 #include "app/files.h"
 
-#include <Windows.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <QString>
+#include <cstdio>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <iomanip>
 #include <map>
@@ -11,6 +19,7 @@
 
 namespace watermark::app {
 namespace fs = std::filesystem;
+#ifdef _WIN32
 std::string utf8(const std::wstring& value) {
     if (value.empty()) { return {}; }
     const int length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(),
@@ -34,6 +43,16 @@ std::wstring wide(const std::string& value) {
     }
     return result;
 }
+#else
+std::string utf8(const std::wstring& value) { return QString::fromStdWString(value).toStdString(); }
+std::string display(const fs::path& path) { return path.native(); }
+std::wstring wide(const std::string& value) {
+    if (!QByteArrayView(value.data(), value.size()).isValidUtf8()) {
+        throw std::runtime_error("Invalid UTF-8 text.");
+    }
+    return QString::fromStdString(value).toStdWString();
+}
+#endif
 std::string read_text(const fs::path& path, std::size_t limit) {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     if (!input) { throw std::runtime_error("Cannot open " + display(path)); }
@@ -111,18 +130,22 @@ Manifest read_mark(const fs::path& path) {
 }
 
 bool supported(const fs::path& path) {
-    auto extension = path.extension().wstring();
-    std::transform(extension.begin(), extension.end(), extension.begin(), [](wchar_t c) {
-        return static_cast<wchar_t>(towlower(c));
+    auto extension = display(path.extension());
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
     });
-    static const std::set<std::wstring> extensions = {L".png", L".jpg", L".jpeg", L".bmp", L".tif", L".tiff", L".webp"};
+    static const std::set<std::string> extensions = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"};
     return extensions.count(extension) != 0;
 }
 bool same_path(const fs::path& a, const fs::path& b) {
     std::error_code error;
     if (fs::equivalent(a, b, error) && !error) { return true; }
+#ifdef _WIN32
     const auto left = fs::weakly_canonical(a).wstring(), right = fs::weakly_canonical(b).wstring();
     return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
+#else
+    return fs::weakly_canonical(a) == fs::weakly_canonical(b);
+#endif
 }
 std::vector<fs::path> input_files(const fs::path& input, bool recursive, const fs::path& excluded,
                                 const Progress& progress, const std::function<bool()>& cancelled) {
@@ -154,14 +177,26 @@ std::vector<fs::path> input_files(const fs::path& input, bool recursive, const f
 class TemporaryOutput {
 public:
     explicit TemporaryOutput(const fs::path& destination) : destination_(destination) {
+#ifdef _WIN32
         path = destination;
         path += L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
         if (fs::exists(path)) { throw std::runtime_error("Temporary output already exists."); }
+#else
+        auto name = destination.string() + ".tmp-XXXXXX";
+        const int file = mkstemp(name.data());
+        if (file < 0) { throw std::runtime_error("Cannot create temporary output: " + display(destination)); }
+        close(file);
+        path = name;
+#endif
     }
     ~TemporaryOutput() { std::error_code error; fs::remove(path, error); }
     void commit(bool replace) {
+#ifdef _WIN32
         const DWORD flags = MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0);
         if (!MoveFileExW(path.c_str(), destination_.c_str(), flags)) {
+#else
+        if (renameat2(AT_FDCWD, path.c_str(), AT_FDCWD, destination_.c_str(), replace ? 0 : RENAME_NOREPLACE) != 0) {
+#endif
             throw std::runtime_error("Cannot commit output: " + display(destination_));
         }
     }

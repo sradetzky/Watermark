@@ -2,12 +2,12 @@
 
 [![Windows build and test](https://github.com/sradetzky/Watermark/actions/workflows/windows.yml/badge.svg)](https://github.com/sradetzky/Watermark/actions/workflows/windows.yml)
 
-Experimental Windows tools that stamp a mark into images and later test whether that mark is still there. The mark is derived from your watermark artwork, with an optional private passphrase. Detection needs the image to inspect and that artwork, without the original photo. The project targets recovery after compression and ordinary photo edits; broader real-photo validation is still pending.
+Experimental Windows and Linux tools that stamp a mark into images and later test whether that mark is still there. The mark is derived from your watermark artwork, with an optional private passphrase. Detection needs the image to inspect and that artwork, without the original photo. The project targets recovery after compression and ordinary photo edits; broader real-photo validation is still pending.
 
-The core library, both command-line tools, and the Win32 window are implemented. Behavior and the robustness target are written down in [PLAN.md](PLAN.md); working context for future sessions is in [AGENTS.md](AGENTS.md).
+The core library, command-line tools and GUI share the same watermark format on both platforms. Behavior and the robustness target are written down in [PLAN.md](PLAN.md); working context for future sessions is in [AGENTS.md](AGENTS.md).
 
-[Download Watermark v0.3.1 for Windows x64](https://github.com/sradetzky/Watermark/releases/tag/v0.3.1).
-This release corrects visible watermark padding to apply as an inset on all four image edges, including the limits for large values.
+[Download Watermark v0.4.0 for Windows x64](https://github.com/sradetzky/Watermark/releases/tag/v0.4.0).
+To keep a transparent PNG's original colors, enable **Visible watermark** and choose **Color → Artwork**. Linux users can build from source.
 
 ## Tools
 
@@ -15,7 +15,7 @@ This release corrects visible watermark padding to apply as an inset on all four
 |---|---|
 | `wmembed` | Turn watermark artwork into a payload and embed it in one file or a folder of images. |
 | `wmdetect` | Recover that payload from one file or a folder and report whether it matches the watermark. |
-| `wmgui` | Embed and detect through a native Windows interface. |
+| `wmgui` | Embed and detect through Win32 on Windows or Qt Widgets on Linux. |
 
 All three programs use the same core library and batch operations. They support single-file and folder runs.
 
@@ -35,6 +35,36 @@ On photos whose short side is at least about 512 pixels, version 1 aims to keep 
 Large rotation, print-and-scan, heavy perspective, and generative edits are outside version 1. Exact acceptance checks are in [PLAN.md](PLAN.md).
 
 ## Build
+
+### Native Linux
+
+Use a C++20 compiler, CMake 3.20+, Ninja and Qt 6.4+ with Widgets. On Arch Linux
+the packages are `gcc cmake ninja qt6-base`; `qt6-imageformats` adds codecs such
+as TIFF and WebP. Qt provides image I/O and SHA-256 on Linux. The CLI works
+without a display; CTest runs the Linux window test offscreen.
+
+```sh
+cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/linux
+ctest --test-dir build/linux --output-on-failure
+./build/linux/wmgui
+```
+
+### Cross-compile Windows x64 on Linux
+
+Use CMake, Ninja and MinGW-w64 with C++20, `windres`, and WRL headers. On Arch
+use `mingw-w64-gcc` and its dependencies. No Windows Qt installation is needed.
+
+```sh
+cmake -S . -B build/mingw64 -G Ninja -DCMAKE_TOOLCHAIN_FILE=tools/mingw64.cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build build/mingw64
+```
+
+The three programs are `build/mingw64/{wmembed,wmdetect,wmgui}.exe`. MinGW
+runtime libraries are linked statically. Run the sibling test executables on
+Windows; cross-compilation alone does not run them.
+
+### Native Windows
 
 Requirements:
 
@@ -78,7 +108,7 @@ Watermark/
   src/core/    image load/save, payload, embed, detect
   src/cli/     wmembed and wmdetect
   src/app/     shared batch operations, manifests, reports, file protections
-  src/gui/     Win32 window and shell dialogs
+  src/gui/     Win32 and Linux Qt windows and dialogs
   tools/       PowerShell build and test entry point
   tests/       core, CLI, and GUI tests
 ```
@@ -105,12 +135,16 @@ before releasing the worker. After detection, **Export CSV** saves the completed
 results, including partial results from a cancelled batch. The GUI does not write
 a report automatically.
 
-### Visible silhouette
+### Visible silhouette or two-color logo
 
 On the Embed page, choose a transparent silhouette PNG as the **Watermark image**
 and check **Visible watermark**. The same file supplies the visible shape and detection
-identity. The alpha channel defines the shape; the tool renders it black or white, preserving
-transparent openings and trimming empty borders. Prepare the cutout before using
+identity. The alpha channel defines the shape, preserving transparent openings
+and trimming empty borders. Choose **Color → Artwork** for a two-color logo:
+put both colors in one transparent PNG. For example, use a black silhouette,
+colored initials and transparent remaining letters to let the photo show through.
+This mode keeps the PNG colors and applies opacity to the whole design. Black
+and white modes ignore RGB and use only the alpha mask. Prepare the cutout before using
 it: the application does not segment a person from a landscape JPEG automatically.
 Opaque photographs and entirely empty cutouts are rejected.
 
@@ -148,8 +182,16 @@ Omit `--visible` for invisible-only output. Optional `--visible-size` and
 `--visible-opacity` use the same percentages as the GUI. Use
 `--visible-position top-center|bottom-center` for the new centered edge positions and
 `--visible-padding 24` for a 24-pixel edge distance (omit for automatic 2% padding).
-`--visible-color black|white`
-selects the ink. Use `--in stamped --report report.csv` for batch detection.
+`--visible-color black|white|artwork` selects the ink. For example, on Linux:
+
+```sh
+./build/linux/wmembed --watermark logo.png --visible --visible-color artwork --in photo.jpg --out stamped
+./build/linux/wmdetect --watermark logo.png --in stamped/photo.jpg.png
+```
+
+Keep the exact PNG or its manifest for detection. A recolor can change the
+perceptual hash, but similar variants can also share it. Detection does not verify
+the visible color. Use `--in stamped --report report.csv` for batch detection.
 The legacy `--source` spelling remains an alias for `--watermark`.
 Advanced CLI usage can still choose different artwork with `--visible-image` instead
 of `--visible`; detection then requires the identity artwork or its manifest.

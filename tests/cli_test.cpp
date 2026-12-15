@@ -1,6 +1,11 @@
 #include "core/watermark.h"
 
-#include <Windows.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <QProcess>
+#include <unistd.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -16,6 +21,7 @@ void require(bool condition, const std::string& name) {
     std::cout << (condition ? "PASS " : "FAIL ") << name << std::endl;
     if (!condition) { ++failures; }
 }
+#ifdef _WIN32
 std::wstring quote(const std::wstring& argument) {
     std::wstring result = L"\"";
     int backslashes = 0;
@@ -51,6 +57,20 @@ int run(const fs::path& executable, const std::vector<std::wstring>& arguments, 
     if (!success) { throw std::runtime_error("Cannot read CLI exit code."); }
     return static_cast<int>(code);
 }
+#else
+int run(const fs::path& executable, const std::vector<std::wstring>& arguments, const fs::path& cwd) {
+    QProcess process;
+    process.setWorkingDirectory(QString::fromStdString(cwd.string()));
+    process.setProcessChannelMode(QProcess::ForwardedChannels);
+    QStringList args;
+    for (const auto& argument : arguments) { args << QString::fromStdWString(argument); }
+    process.start(QString::fromStdString(executable.string()), args);
+    if (!process.waitForFinished(60000) || process.exitStatus() != QProcess::NormalExit) {
+        throw std::runtime_error("CLI test process failed or timed out.");
+    }
+    return process.exitCode();
+}
+#endif
 std::string read(const fs::path& path) {
     std::ifstream input(path, std::ios::binary);
     if (!input) { throw std::runtime_error("Cannot read test output."); }
@@ -78,8 +98,12 @@ wm::Image fixture(int size, unsigned seed) {
 class TestDirectory {
 public:
     TestDirectory() {
+#ifdef _WIN32
         path = fs::absolute(fs::current_path()) / (L"cli test-\u00e4-" + std::to_wstring(GetCurrentProcessId()) +
                L"-" + std::to_wstring(GetTickCount64()));
+#else
+        path = fs::current_path() / ("cli test-\xc3\xa4-" + std::to_string(getpid()));
+#endif
         if (!fs::create_directory(path)) { throw std::runtime_error("Cannot create CLI test directory."); }
     }
     ~TestDirectory() { std::error_code error; fs::remove_all(path, error); }
@@ -90,11 +114,16 @@ int main() {
     try {
         TestDirectory temporary;
         const auto& root = temporary.path;
+#ifdef _WIN32
         wchar_t executable_name[32768]{};
         const DWORD count = GetModuleFileNameW(nullptr, executable_name, 32768);
         if (!count || count == 32768) { throw std::runtime_error("Cannot resolve CLI executable location."); }
         const auto bin = fs::path(executable_name).parent_path();
         const auto embed = bin / "wmembed.exe", detect = bin / "wmdetect.exe";
+#else
+        const auto bin = fs::canonical("/proc/self/exe").parent_path();
+        const auto embed = bin / "wmembed", detect = bin / "wmdetect";
+#endif
         wm::Image silhouette(64, 96);
         for (auto& pixel : silhouette.pixels) { pixel = {0, 0, 0, 0}; }
         for (int y = 8; y < 88; ++y) {
@@ -157,6 +186,21 @@ int main() {
                 L"--visible-size", L"20", L"--visible-opacity", L"75", L"--visible-color", L"white"}, root) == 0, "CLI embeds visible silhouette");
         const auto visible_image = wm::load_image(root / "visible" / "photo, one.png.png");
         const auto original = wm::load_image(root / "photos" / "photo, one.png");
+        auto colors = silhouette;
+        for (int y = 8; y < 88; ++y) {
+            for (int x = 8; x < 32; ++x) { colors.at(x, y) = {250, 140, 10, 255}; }
+        }
+        wm::save_image(colors, root / "colors.png");
+        require(run(embed, {L"--watermark", L"colors.png", L"--visible", L"--visible-color", L"artwork",
+                L"--visible-opacity", L"100", L"--in", L"photos/photo, one.png", L"--out", L"color"}, root) == 0,
+                "CLI accepts artwork colors");
+        const auto color = wm::load_image(root / "color" / "photo, one.png.png");
+        const auto accent = color.at(467, 460);
+        require(accent.r > 235 && accent.g > 125 && accent.b < 25 && color.at(490, 460).r < 15,
+                "CLI renders accent and black separately");
+        require(run(detect, {L"--watermark", L"colors.png", L"--in", L"color", L"--report", L"color.csv"}, root) == 0 &&
+                read(root / "color.csv").find(",present,1.000000,") != std::string::npos &&
+                read(root / "color.csv").find(",true,") != std::string::npos, "CLI detects two-color artwork");
         require(visible_image.at(470, 460).r > original.at(470, 460).r + 40, "CLI places white silhouette at bottom right");
         require(run(detect, {L"--mark", L"visible/mark.json", L"--key-file", L"secret.txt", L"--in", L"visible",
                 L"--report", L"visible.csv"}, root) == 0 && read(root / "visible.csv").find(",true,") != std::string::npos,

@@ -38,7 +38,7 @@ Image resize_image(const Image& image, int width, int height);
 double psnr(const Image& original, const Image& modified);
 
 enum class Position { bottom_right, bottom_left, top_right, top_left, center, top_center, bottom_center };
-enum class VisibleInk { black, white };
+enum class VisibleInk { black, white, artwork };
 struct VisibleWatermark {
     Position position = Position::bottom_right;
     int size_percent = 15; // Longest edge, relative to the host's short side.
@@ -46,7 +46,7 @@ struct VisibleWatermark {
     VisibleInk ink = VisibleInk::black;
     std::optional<int> padding_px; // Inset on all sides; empty: 2% of short side. Capped so the stamp fits inside.
 };
-// The transparent image's alpha defines the silhouette; RGB is ignored.
+// Alpha defines the shape. Only artwork ink uses the PNG's RGB colors.
 Image apply_visible_watermark(const Image& host, const Image& silhouette,
                               const VisibleWatermark& options,
                               const std::function<bool()>& cancelled = {});
